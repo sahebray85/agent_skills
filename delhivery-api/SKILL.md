@@ -109,3 +109,10 @@ The portal is a JavaScript SPA behind authentication — it **cannot be fetched 
 | Production | `https://track.delhivery.com` |
 
 See [REFERENCE.md](REFERENCE.md) for all endpoint paths, timeout table, and retry strategy.
+
+## E-way bill (shipments above ₹50,000)
+
+Read [docs/common/ewaybill.md](docs/common/ewaybill.md) before touching `ewbn` or `hsn_code`: what each e-way bill print
+is, how long a number can be used (15 days for a Part-A Slip, not 24 hours), what Delhivery documents and what it does not,
+every source link, and the scripts in `scripts/` that check a PDF and the official texts. It is hand-researched, not an MCP
+mirror; portal content still overrides it.

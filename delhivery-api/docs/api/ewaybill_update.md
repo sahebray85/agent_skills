@@ -239,7 +239,8 @@ The API validates e-waybill numbers against an expected pattern. Invalid pattern
 }
 ```
 
-Ensure e-waybill numbers conform to the GST e-waybill format before sending.
+Ensure e-waybill numbers conform to the GST e-waybill format before sending. How long a number stays usable, and the
+proposed move from 12 to 14 digits, are in [../common/ewaybill.md](../common/ewaybill.md).
 
 ---
 
