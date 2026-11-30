@@ -783,6 +783,8 @@ The order creation process is the same for all flows — only the `payment_mode`
 - Try to include **all fields** mentioned in the sample payload, even if they are not mandatory. These fields are considered good to have for **optimal processing**.
 - The raw JSON body does not accept special characters: `&`, `#`, `%`, `;`, `\`. Use URL-encoded payloads instead.
 - The **Order ID** must be unique for each new order.
+- **`ewbn` / `hsn_code`** (above ₹50,000): see [../common/ewaybill.md](../common/ewaybill.md) for number validity and what this
+  call is *not* documented to do with a missing, malformed, expired or cancelled number.
 
 ---
 
