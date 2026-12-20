@@ -116,3 +116,82 @@ never a guess. `confidence` is a relative ranking score (see
 | `mauritius_post_office_codes.csv` | user-supplied | `Locality,Sub_locality,Street,Code` |
 
 See `scripts/refresh_knowledge.py` for how the first two are regenerated.
+
+## Map coordinates
+
+Built by `python scripts/build_map_coordinates.py <output-dir>`. Run by hand;
+nothing calls it automatically. The output folder must be new or empty (the
+script exits before downloading otherwise, so old files never mix in). All CSVs are UTF-8, comma separated, LF line
+ends, with a header row and sorted rows. The `.gz` files carry no timestamp or
+file name, so the same downloads always give the same bytes. Coordinates are
+decimal degrees with 5 decimals.
+
+| Output | Columns |
+|---|---|
+| `postcodes/<CC>.csv.gz` | `postcode,latitude,longitude,place,state` |
+| `cities.csv.gz` | `country,name,asciiName,state,population,latitude,longitude` |
+| `country_centres.csv` | `country,latitude,longitude` |
+
+### Sources
+
+- Postcodes: GeoNames `export/zip/allCountries.zip`, streamed from the zip.
+- Cities: GeoNames `export/dump/cities15000.zip`; state names from
+  `export/dump/admin1CodesASCII.txt` (blank when the code has no entry).
+- Country centres: Natural Earth `ne_10m_admin_0_countries.zip`, the label
+  point (`LABEL_Y`, `LABEL_X`) of the `ISO_A2_EH` code (`ISO_A2` is -99 for
+  France and Norway). Where several features share a code (for example France
+  and Clipperton Island) the first, main-country feature wins.
+
+### Rules
+
+- India (`IN`) is skipped in postcodes and cities; use the India Post data.
+- Postcodes are upper-cased with spaces and hyphens removed. Rows with a blank,
+  out-of-range or 0/0 coordinate are dropped, and so are rows with a latitude
+  of exactly 90 or -90 (placeholder points). A blank state is kept.
+- US rows whose place starts with APO, FPO or DPO (military mail) are dropped:
+  their points are abroad.
+- Several rows for one postcode: a row counts as a town only if it lies within
+  25 km (`TOWN_RADIUS_KM`) of a city of the same name in that country (ignoring
+  case and accents, against the name or asciiName). The town row whose nearby
+  city is most populated is kept (tie: lowest place name). With no town row,
+  the coordinates are averaged and the real row nearest that average is kept
+  (tie: lowest place name).
+- AE is skipped: its 178,172 codes are 10-digit building numbers, not
+  postcodes. (`POSTCODE_SKIPPED` in the script.)
+- Some countries are keyed by a prefix of the code (`POSTCODE_PREFIX_LENGTH`),
+  and rows are grouped by that prefix before the rule above picks one. PT
+  (first 4 characters), JP (5) and SG (3) list building-level codes, too many
+  rows to load comfortably. FR, GF, GP, MQ and RE (5) carry a CEDEX suffix.
+
+### Key formats
+
+The `postcode` column is the key as the files give it, not always the full
+code:
+
+- GB: outward code only (`SW1A`, `CF64`). CA and IE: first 3 characters
+  (`H3H`, `A41`).
+- NL and AR: 4 digits. MT: 3 letters. PT, JP, SG, FR and the French
+  territories: the prefixes above.
+- LU, LV, AZ, MD, HT and AD: the letter prefix is part of the key (`L1111`,
+  `LV1001`, `AZ0100`, `MD2000`, `HT1110`, `AD100`).
+- BR and CL: general codes only (8 and 7 digits).
+
+- Cities drop feature codes PPLX (city sections), PPLH (historical), PPLQ
+  (abandoned) and PPLW (destroyed).
+- `country_centres.csv` holds every current ISO code in
+  `knowledge/geonames_country_info.txt` (the retired `AN` and `CS` are
+  excluded; `XK` is included). Territories Natural Earth lacks (BQ, BV, CC, CX,
+  GF, GP, MQ, RE, SJ, TK, YT) come from a small constant table in the script.
+  The script fails and lists the codes if any has no centre.
+- Two centres are not the middle of the country: KI is Kiritimati
+  (Christmas Island, in the Line Islands) and UM is Wake Island.
+
+### Licences
+
+- GeoNames data is licensed
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): credit GeoNames
+  (https://www.geonames.org) wherever the data is used.
+- Natural Earth: its terms of use (https://www.naturalearthdata.com/about/terms-of-use/,
+  read 2026-12-20) say the data is in the public domain, free to use in any
+  manner including modification, with no permission needed. Crediting is
+  unnecessary; "Made with Natural Earth." is offered if you want to cite it.

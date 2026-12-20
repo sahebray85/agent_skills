@@ -80,3 +80,17 @@ If asked for a Java implementation of any part of this (a validator, a
 knowledge-file loader, a full port), see
 [JAVA_REFERENCE.md](JAVA_REFERENCE.md) -- generate fresh from `core.py`
 each time rather than reusing Java from an earlier conversation.
+
+## Building map coordinates
+
+`scripts/build_map_coordinates.py <output-dir>` builds the coordinate files a
+map needs to place an address abroad: a latitude/longitude per postcode
+(`postcodes/<CC>.csv.gz`, India excluded), per city (`cities.csv.gz`, places of
+15,000+ people, plus capitals) and a centre point per country (`country_centres.csv`). It
+downloads GeoNames and Natural Earth data into a temporary folder, cleans up
+after itself, and writes identical bytes for identical downloads.
+
+Run it by hand when the coordinates need refreshing. Nothing runs it
+automatically (unlike `refresh_knowledge.py`), and the generated files are
+not committed here. Columns, sources, rules and licences:
+[REFERENCE.md](REFERENCE.md#map-coordinates).
