@@ -229,6 +229,11 @@ After a successful cancellation, the shipment status changes depending on the st
 | Pending | In Transit | RT (Return to Origin) | Moves to in transit, rerouted back to origin |
 | Scheduled (RVP only) | Cancelled | CN (Cancellation) | Status updates to cancelled |
 
+A forward shipment cancelled while Manifested never shows "Cancelled" in tracking: the current `StatusCode` becomes
+`DTUP-210` with `Instructions: "Seller cancelled the order"` (observed on staging). Delhivery also cancels an AWB by
+itself after unfulfilled pickups (`X-PNP`, `Not Picked`). See `tracking.md`, "Before Pickup, `Status` Alone Cannot
+Tell a Live AWB From a Dead One".
+
 ---
 
 ## CRITICAL: `cancellation` Must Be String `"true"` (NOT Boolean)

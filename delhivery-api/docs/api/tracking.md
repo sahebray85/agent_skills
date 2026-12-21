@@ -588,9 +588,93 @@ Status codes like `"X-UCI"`, `"X-PNP"`, `"DTUP-210"` are **alphanumeric strings*
 
 ---
 
-## Error Response (400)
+## CRITICAL: Before Pickup, `Status` Alone Cannot Tell a Live AWB From a Dead One
 
-When a waybill is not found, the API returns HTTP **400** (not 404):
+Until the package is picked up, `StatusType` stays `UD` and `Status` is `Manifested` or `Not Picked`, whether the AWB
+is still live or already cancelled. Only `Status.StatusCode` (and `Instructions`) separates them. Decide on the
+**current** `Status.StatusCode`; never on `Status.Status`.
+
+| Current `StatusCode` | `Status` | `Instructions` | Meaning | AWB usable? |
+|----------------------|----------|----------------|---------|-------------|
+| `X-UCI` | `Manifested` | `Manifest uploaded` | Shipment created, no pickup yet | Yes |
+| `FMEOD-152` | `Manifested` | `Shipment not ready for pickup` | One failed pickup attempt (seller side) | Yes |
+| `FMEOD-106` | `Manifested` | `Pickup not attempted` | One pickup not attempted (seen on staging) | Yes |
+| `X-PNP` | `Not Picked` | `Shipment not received from client` | **Auto-cancelled** after unfulfilled pickups | **No** |
+| `DTUP-210` | `Manifested` or `Not Picked` | `Seller cancelled the order` | Cancelled via Cancel Shipment API | **No** |
+
+There is **no "Canceled" status and no "AWB Expired" status** for a forward shipment cancelled before pickup. Matching
+on `StatusType == "CN"` or `Status == "Canceled"` misses every one of these. `CN` / `Canceled` is documented only for a
+Scheduled RVP shipment (see `cancel_shipment.md`).
+
+### Auto-cancel after unfulfilled pickups (`X-PNP`)
+
+Delhivery support (2026-12): once a pickup stays unfulfilled after three attempts, the AWB is cancelled automatically
+and marked Undelivered / Not Picked. It **cannot be reactivated or postponed**, by API or manually; freight is refunded
+to the wallet. To ship, manifest again under a new AWB.
+
+Observed in production (four AWBs, Sep–Nov 2026):
+
+| AWB | Scans before the final one | Final scan |
+|-----|----------------------------|------------|
+| A | `X-UCI`, then 4 × `FMEOD-152` on consecutive days | `X-PNP` 3 days after the last `FMEOD-152` |
+| B | `X-UCI`, then 3 × `FMEOD-152` on consecutive days | `X-PNP` 3 days after the last `FMEOD-152` |
+| C | `X-UCI` only | `X-PNP` about 6 hours after manifest |
+| D | `X-UCI`, then 3 × `FMEOD-152` on consecutive days | `X-PNP` 3 days after the last `FMEOD-152` |
+
+AWB C shows that `X-PNP` can arrive without any recorded `FMEOD-*` attempt, so **do not count attempt scans**; read the
+current code. Every one had `PickedupDate: null`, `FirstAttemptDate: null` and `DispatchCount: 0`.
+
+Final state, as returned (consignee and seller fields omitted):
+
+```json
+"Status": {
+    "Instructions": "Shipment not received from client",
+    "RecievedBy": "",
+    "Status": "Not Picked",
+    "StatusCode": "X-PNP",
+    "StatusDateTime": "2026-09-27T21:07:38.683",
+    "StatusType": "UD"
+}
+```
+
+A failed-attempt scan (status unchanged, AWB still live):
+
+```json
+"ScanDetail": {
+    "Instructions": "Shipment not ready for pickup",
+    "Scan": "Manifested",
+    "ScanType": "UD",
+    "StatusCode": "FMEOD-152"
+}
+```
+
+### Seller cancellation before pickup (`DTUP-210`)
+
+A forward AWB cancelled with the Cancel Shipment API before pickup keeps its status; only the code changes. Observed on
+staging (2026-10-27 cancel, re-read 2026-12-21):
+
+```json
+"Status": {
+    "Instructions": "Seller cancelled the order",
+    "Status": "Manifested",
+    "StatusCode": "DTUP-210",
+    "StatusType": "UD"
+}
+```
+
+The example response above shows the same code under `Status: "Not Picked"`, after an `X-PNP` scan.
+
+### Old AWBs do not expire in tracking
+
+A staging AWB manifested 40 days earlier and never picked still read `UD` / `Manifested` / `X-UCI` (2026-12-21). No
+expiry status was seen on staging or production.
+
+---
+
+## Not-Found Response
+
+The docs say HTTP **400** for an unknown waybill. Staging answered HTTP **200** with the same body (2026-11-01;
+production untested). Detect not-found from `Success: false` / `Error`, never from the status code:
 
 ```json
 {
@@ -609,6 +693,10 @@ This is **data-not-found**, NOT a transient error. Do NOT retry. See `tracking/r
 | Pitfall | Correct Approach |
 |---------|-----------------|
 | Treating 400 as a server error and retrying | 400 = data not found — don't retry |
+| Detecting not-found from the HTTP status | Staging returns 200 with `Success: false`; check the body |
+| Detecting cancellation from `StatusType == "CN"` or `Status == "Canceled"` | Forward AWBs cancelled before pickup stay `UD`; use `StatusCode` (`X-PNP`, `DTUP-210`) |
+| Treating `UD` / `Not Picked` as "awaiting pickup" | With `X-PNP` it is auto-cancelled and can't be revived; manifest a new AWB |
+| Expecting an "AWB Expired" status | None observed; an unpicked AWB is auto-cancelled as `X-PNP` instead |
 | Expecting `Address1`/`Address2` to be strings | They're arrays of strings |
 | Parsing `StatusCode` as an integer | It's an alphanumeric string |
 | Not handling `null` for date fields | Many date fields are nullable — check before parsing |
