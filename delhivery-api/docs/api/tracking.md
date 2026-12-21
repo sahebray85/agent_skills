@@ -594,6 +594,11 @@ Until the package is picked up, `StatusType` stays `UD` and `Status` is `Manifes
 is still live or already cancelled. Only `Status.StatusCode` (and `Instructions`) separates them. Decide on the
 **current** `Status.StatusCode`; never on `Status.Status`.
 
+> **Observed, not documented.** Delhivery's API docs do not define these codes; `X-UCI` and `DTUP-210` appear there
+> only as example values in the sample response. The meanings below come from what we saw: a staging AWB created and
+> cancelled through the API, four production AWBs, and a Delhivery support reply. Treat any code not in this table as
+> unknown and fail closed (do not assume the AWB is live or dead).
+
 | Current `StatusCode` | `Status` | `Instructions` | Meaning | AWB usable? |
 |----------------------|----------|----------------|---------|-------------|
 | `X-UCI` | `Manifested` | `Manifest uploaded` | Shipment created, no pickup yet | Yes |
