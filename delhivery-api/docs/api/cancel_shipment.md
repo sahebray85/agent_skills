@@ -231,7 +231,8 @@ After a successful cancellation, the shipment status changes depending on the st
 
 A forward shipment cancelled while Manifested never shows "Cancelled" in tracking: the current `StatusCode` becomes
 `DTUP-210` with `Instructions: "Seller cancelled the order"` (observed on staging). Delhivery also cancels an AWB by
-itself after unfulfilled pickups (`X-PNP`, `Not Picked`). See `tracking.md`, "Before Pickup, `Status` Alone Cannot
+itself after unfulfilled pickups (`X-PNP`, `Not Picked`; observed in production and confirmed by Delhivery support,
+not in the API docs). See `tracking.md`, "Before Pickup, `Status` Alone Cannot
 Tell a Live AWB From a Dead One".
 
 ---
