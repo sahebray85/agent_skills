@@ -74,7 +74,7 @@ days, which is not known. Do not apply a 24-hour rule to a Part-A number.
 
 | Limit | What it is |
 |---|---|
-| 24 hours | Cancelling, after generation (Part B) |
+| 24 hours | Cancelling. Counted from generation or from the Part B entry: [the sources conflict](../../../gst-ewaybill/REFERENCE.md#cancelling-a-conflict) |
 | 24 hours | Officer's inspection summary |
 | 72 hours | Other party's deemed acceptance |
 | 8 hours | Extension window around expiry |
@@ -120,10 +120,23 @@ collection.
 ClickPost says sellers often send empty or placeholder numbers at creation and update them later [snippet]. Nothing useful was
 found for Blue Dart, Xpressbees, Ekart or Unicommerce.
 
+## One parcel, several orders
+
+Rules for one bill or several: [gst-ewaybill](../../../gst-ewaybill/SKILL.md).
+
+| Call | What it takes |
+|---|---|
+| Create | `ewbn`: one string per shipment |
+| Update | `data`: a list of `{dcn, ewbn}` (invoice number, e-way bill number), at least one item |
+
+So one invoice covering all the orders gives one bill, which fits at creation. With one bill per invoice, the update API is the documented way to send them all. [inferred] from `docs/api/shipment_creation.md` and `docs/api/ewaybill_update.md`, whose example shows a single item.
+Not documented: whether a later update adds to the stored numbers or replaces them.
+
 ## Still unproven, and who can settle it
 
 | Point | Who |
 |---|---|
+| Several numbers on one waybill: all kept? added or replaced? | Test on Delhivery staging |
 | Create above ₹50,000: number without HSN, no number, `N/A`, 14 digits | A booking on Delhivery **staging** (does not prove production) |
 | How the portal counts 15 days; DIS, 604 and 728 today | Portal test or NIC helpdesk |
 | Whether an expired but uncancelled bill blocks a new one | Portal test |
