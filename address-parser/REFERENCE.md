@@ -79,6 +79,20 @@ the old system's hand-curated country list).
   attempt a fully whitespace-tolerant re-scan. Trade-off accepted in favor
   of using the authoritative per-country regex for the other ~120
   countries rather than hand-tuning one more.
+- **Some valid codes return blank** (checked 2026-12-26):
+  - GG, JE, IM and SG have no rows in `global_postal_code_map.csv`, because
+    GeoNames gives them no state and `refresh_knowledge.py` keeps only rows
+    with one.
+  - US ZIP+4 (`10118-0110`): the map holds 5-digit ZIPs and the `-0110` isn't
+    stripped.
+  - French CEDEX codes: the map key includes the suffix (`01001 CEDEX`), but
+    the regex extracts only the digits.
+  - Argentine codes written in full (`X5000ABC`): the map holds `5000` and the
+    letters aren't stripped. Codes 1000-1499 (Buenos Aires city) are missing
+    from GeoNames altogether.
+  - Latvian codes: the regex extracts `1001` from `LV-1001`, and the map key is
+    `LV-1001`.
+  - Brazilian street-level codes: GeoNames lists general codes only.
 - **A historical pincode/state/countryCode value isn't always re-derivable
   from address1 alone.** If a downstream pipeline lets a human hand-correct
   a lookup column directly (bypassing the source address text) — the
@@ -168,8 +182,8 @@ decimal degrees with 5 decimals.
 The `postcode` column is the key as the files give it, not always the full
 code:
 
-- GB: outward code only (`SW1A`, `CF64`). CA and IE: first 3 characters
-  (`H3H`, `A41`).
+- GB, GG, JE and IM: outward code only (`SW1A`, `CF64`, `GY1`, `JE2`, `IM1`).
+  CA and IE: first 3 characters (`H3H`, `A41`).
 - NL and AR: 4 digits. MT: 3 letters. PT, JP, SG, FR and the French
   territories: the prefixes above.
 - LU, LV, AZ, MD, HT and AD: the letter prefix is part of the key (`L1111`,
@@ -185,6 +199,53 @@ code:
   The script fails and lists the codes if any has no centre.
 - Two centres are not the middle of the country: KI is Kiritimati
   (Christmas Island, in the Line Islands) and UM is Wake Island.
+
+### Looking a place up
+
+Try each step in order and stop at the first hit.
+
+1. **Postcode.** Upper-case the input and remove spaces and hyphens. Try the
+   whole code first, then its area key:
+
+   | Country | Area key |
+   |---|---|
+   | GB, GG, JE, IM | drop the last 3 characters, if longer than 3 |
+   | CA, IE, SG, MT | first 3 |
+   | NL, PT | first 4 |
+   | US, JP, FR, GF, GP, MQ, RE | first 5 |
+   | all others | none: the whole code must match |
+
+   Whole code first, because a short input (`CF64`) is already the key.
+2. **City.** Fold case and accents, and match `name` or `asciiName`. If nothing
+   matches, retry with `" city"` appended: some places exist only as
+   `New York City` or `Al Ain City`.
+   - A state was given: take the candidate in that state. If none is in it, take
+     the only candidate, but with several go to step 3.
+   - No state was given: take the most populated candidate.
+3. **Country centre.** Mark the result approximate.
+
+Inputs that miss step 1 and rely on the city:
+
+- AR codes written in full (`X5000ABC`) and BR street-level codes (`01310-100`).
+- LU, LV, AZ, MD, HT and AD codes written without their letters (`1111`).
+- Any AE code, since AE has no postcode file.
+
+States are full names in the files, so an abbreviation (`IL`) counts as a state
+that doesn't match.
+
+### Using these files to parse addresses
+
+`scripts/core.py` doesn't read them. They could suggest a city from a postcode,
+or a state from a city, but a map can tolerate more than a parser can:
+
+- An area key proves that the area exists, not the full code: `CF64 9ZZ` passes
+  because `CF64` does.
+- Each postcode keeps one place even where several towns share it. Suggest it;
+  keep what the customer wrote.
+- With several cities of one name and no matching state, return blank. "Most
+  populated" is a guess, fine for a dot on a map only.
+- State names differ from `global_postal_code_map.csv` for about 5,800
+  postcodes, mostly in Germany. Choose one set before mixing them.
 
 ### Licences
 

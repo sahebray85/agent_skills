@@ -1,6 +1,6 @@
 ---
 name: address-parser
-description: Parses free-text addresses in any country/format to extract postal code, state/region, and ISO country code, using deterministic lookup against a GeoNames-derived global knowledge base plus India Post and Mauritius directories -- never guesses, returns blank when nothing is safely corroborated. Use when asked to extract, validate, or enrich a pincode/ZIP/postcode/state/country from address text or a CSV of address records, or to write Java code that does the same.
+description: Parses free-text addresses in any country/format to extract postal code, state/region, and ISO country code, using deterministic lookup against a GeoNames-derived global knowledge base plus India Post and Mauritius directories -- never guesses, returns blank when nothing is safely corroborated. Use when asked to extract, validate, or enrich a pincode/ZIP/postcode/state/country from address text or a CSV of address records, or to write Java code that does the same. Also use when building or looking up map coordinates for a postcode, city or country outside India.
 ---
 
 # address-parser
@@ -94,3 +94,7 @@ Run it by hand when the coordinates need refreshing. Nothing runs it
 automatically (unlike `refresh_knowledge.py`), and the generated files are
 not committed here. Columns, sources, rules and licences:
 [REFERENCE.md](REFERENCE.md#map-coordinates).
+
+Before writing code that reads these files, read
+[Looking a place up](REFERENCE.md#looking-a-place-up): many postcodes are keyed
+by area, so a full code misses unless it is shortened per country.
