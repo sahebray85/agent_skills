@@ -62,7 +62,7 @@ def main():
         result = parser.parse(addr1, phone)
         if result["postalCode"]:
             row[args.pincode_col] = result["postalCode"]
-            row[args.state_col] = result["state"]
+            row[args.state_col] = result["state"] or row.get(args.state_col, "")  # some places have no state
             row[args.country_col] = result["countryCode"]
             filled += 1
 

@@ -8,7 +8,8 @@ description: Parses free-text addresses in any country/format to extract postal 
 Deterministic, explainable postal-code/state/country extraction. No LLM
 guessing and no vector/semantic search -- every result is either a real
 key in `knowledge/global_postal_code_map.csv` (or the India/Mauritius
-overrides) or blank. See [REFERENCE.md](REFERENCE.md) for the full
+overrides) or blank. The one exception is a Brazilian street-level code, whose
+state comes from its code range. See [REFERENCE.md](REFERENCE.md) for the full
 signal/safety model before changing any matching logic.
 
 ## Quick start
@@ -52,7 +53,8 @@ previously-present value was cleared or altered) every run.
 
 `config.yaml` holds the tunable knobs (confidence scoring, per-country
 overrides like India's or UAE's) -- edit that, not the matching logic in
-`scripts/core.py`, to retune behavior.
+`scripts/core.py`, to retune behavior. After changing `core.py`, run
+`python -m unittest discover tests`.
 
 ## Refreshing the knowledge base
 
