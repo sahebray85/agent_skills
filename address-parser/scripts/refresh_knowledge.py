@@ -46,10 +46,7 @@ from cache_manager import KNOWLEDGE_DIR, LOCK_PATH, read_meta, write_meta  # noq
 COUNTRY_INFO_URL = "https://download.geonames.org/export/dump/countryInfo.txt"
 POSTAL_ZIP_URL = "https://download.geonames.org/export/zip/allCountries.zip"
 
-# Places with no states, kept with a blank one. Add others one at a time:
-# AE's rows are building numbers, and GL's 4-digit codes would match house
-# numbers with no other sign of the country.
-STATELESS_COUNTRIES = {"GG", "IM", "JE", "SG"}
+SKIPPED_COUNTRIES = {"AE"}  # 178,000 building numbers, not postcodes
 
 
 def refresh_country_info():
@@ -77,8 +74,8 @@ def refresh_postal_map():
                 continue
             country, postal, state = cols[0], cols[1], cols[3]
             raw_rows += 1
-            if state or country in STATELESS_COUNTRIES:
-                votes[(country, postal)][state] += 1
+            if country not in SKIPPED_COUNTRIES:
+                votes[(country, postal)][state.strip()] += 1
 
     dest = KNOWLEDGE_DIR / "global_postal_code_map.csv"
     tmp = dest.with_suffix(dest.suffix + ".tmp")
@@ -89,7 +86,8 @@ def refresh_postal_map():
         for (country, postal), counter in sorted(votes.items()):
             if len(counter) > 1:
                 conflicts += 1
-            state = counter.most_common(1)[0][0]
+            # A blank state is kept only when no row has one: SG, GG, ZA... have none.
+            state = max(counter, key=lambda name: (bool(name), counter[name]))
             writer.writerow([country, f'="{postal}"', state])
     os.replace(tmp, dest)  # atomic swap -- readers never see a partial file
 

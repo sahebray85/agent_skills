@@ -39,22 +39,19 @@ previously-present value was cleared or altered) every run.
 
 ## How matching works, briefly
 
-1. Collect signals: the phone's dial code, and any country name/alias
-   found in the address text (`knowledge/geonames_country_info.txt`
-   supplies both names and dial codes).
-2. Letter-containing postal formats (UK, Canada, Ireland, ...) are tried
-   unconditionally -- their shape plus a real map hit is enough. Pure-digit
-   formats (US, India, Australia, ...) are only tried when a signal from
-   step 1 supports that specific country -- otherwise a coincidental digit
-   match from an unrelated country can and did produce a wrong answer (see
-   REFERENCE.md's Argentina/Texas incidents).
-3. Every match is checked against the address text for a *different*,
-   explicitly-named country before being accepted.
+1. Collect signals: the phone's dial code, and any country named in the text.
+2. Find codes that stand alone in the text and are real keys for their country.
+3. A code with letters is evidence enough. A code without needs a signal from
+   step 1, except that a 6-digit Indian PIN is taken as Indian by default.
+4. Drop a match if the last country named in the text is a different one.
+
+Rules, reasons and costs: [REFERENCE.md](REFERENCE.md#the-rules).
 
 `config.yaml` holds the tunable knobs (confidence scoring, per-country
 overrides like India's or UAE's) -- edit that, not the matching logic in
 `scripts/core.py`, to retune behavior. After changing `core.py`, run
-`python -m unittest discover tests`.
+`python -m unittest discover tests`. Add a wrong result to `tests/cases.csv`
+first, then fix the rule behind it.
 
 ## Refreshing the knowledge base
 

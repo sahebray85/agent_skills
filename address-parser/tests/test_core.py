@@ -1,7 +1,9 @@
 """Run from the skill folder: python -m unittest discover tests
 
-All addresses are made up.
+cases.csv holds one made-up address per rule. Add to it rather than here.
 """
+import csv
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import core  # noqa: E402
 
 core.maybe_trigger_background_refresh = lambda config: False  # a test run must not start a download
+CASES = Path(__file__).resolve().parent / "cases.csv"
 
 
 class ParseTest(unittest.TestCase):
@@ -18,55 +21,37 @@ class ParseTest(unittest.TestCase):
     def setUpClass(cls):
         cls.parser = core.AddressParser()
 
-    def check(self, cases):
-        for address, *expected in cases:
-            with self.subTest(address):
-                result = self.parser.parse(address)
-                self.assertEqual(expected, [result["postalCode"], result["countryCode"], result["state"]])
+    def test_cases(self):
+        with open(CASES, encoding="utf-8", newline="") as f:
+            for case in csv.DictReader(f):
+                with self.subTest(case["address"], why=case["why"]):
+                    result = self.parser.parse(case["address"], case["phone"])
+                    self.assertEqual({field: case[field] for field in ("postalCode", "countryCode", "state")},
+                                     {field: result[field] for field in ("postalCode", "countryCode", "state")})
 
-    def test_finds_the_code_country_and_state(self):
-        self.check([
-            ("1 High St, St Peter Port, Guernsey GY1 1AA", "GY1", "GG", ""),
-            ("1 High St, Sark, Guernsey GY10 1AA", "GY10", "GG", ""),
-            ("5 Bath St, St Helier, Jersey JE2 3AB", "JE2", "JE", ""),
-            ("5 Bath St, St Helier, JE23AB", "JE2", "JE", ""),
-            ("3 Main Rd, Douglas, Isle of Man IM1 1AA, UK", "IM1", "IM", ""),
-            ("1 Example Pl, Singapore 048616", "048616", "SG", ""),
-            ("1 Example Ave, New York, NY 10118-0110, USA", "10118", "US", "New York"),
-            ("1 Rue X, 75380 Paris CEDEX 08, France", "75380", "FR", "Île-de-France"),
-            ("1 Rue X, 75008 Paris, France", "75008", "FR", "Île-de-France"),
-            ("Calle 1, X5000ABC Cordoba, Argentina", "5000", "AR", "Cordoba"),
-            ("Calle 1, 5000 Cordoba, Argentina", "5000", "AR", "Cordoba"),
-            ("Iela 1, Riga, LV-1001, Latvia", "LV-1001", "LV", "Riga"),
-            ("Av Exemplo 1, Sao Paulo 01310-100, Brazil", "01310-100", "BR", "Sao Paulo"),
-            ("Av Exemplo 1, Sao Paulo 01000-000, Brazil", "01000-000", "BR", "Sao Paulo"),
-            ("Voorbeeld 1, 1012 AB Amsterdam, Netherlands", "1012", "NL", "North Holland"),
-            ("1 Rue X, 97110 Pointe-a-Pitre, Guadeloupe", "97110", "GP", "Guadeloupe"),
-            ("1 Rue X, 97400 Saint-Denis, Réunion", "97400", "RE", "Réunion"),
-            ("1 Example Rd, Bengaluru 560001", "560001", "IN", "KARNATAKA"),
-            ("1 Example St, Newark, New Jersey 07102, USA", "07102", "US", "New Jersey"),
-            ("1 Example St, Newark, New Jersey 07102", "07102", "US", "New Jersey"),
-            ("1 Example St, Jersey City, NJ 07302, USA", "07302", "US", "New Jersey"),
-            ("1 Example St, Santa Fe, New Mexico 87501, USA", "87501", "US", "New Mexico"),
-            ("1 Example St, Atlanta, Georgia 30303, USA", "30303", "US", "Georgia"),
-            ("1 Example St, Belfast, Northern Ireland BT1 1AA", "BT1", "GB", "Northern Ireland"),
-            ("10 Example St, London SW1A 2AA", "SW1A", "GB", "England"),
-            ("1 Main St, Toronto M5V 2T6, Canada", "M5V", "CA", "Ontario"),
-        ])
+    def test_every_country_finds_its_own_codes_when_named(self):
+        sample = random.Random(1)
+        for iso2, codes in sorted(self.parser.postal_map.items()):
+            plain = [code for code in codes if "CEDEX" not in code]
+            for code in sample.sample(plain, min(5, len(plain))):
+                address = f"Example St, Town {code}{core.AddressParser._sample_ending(iso2)}, " \
+                          f"{self.parser.country_info[iso2]['name']}"
+                with self.subTest(address):
+                    result = self.parser.parse(address)
+                    self.assertEqual((iso2, code), (result["countryCode"], result["postalCode"]))
 
-    def test_stays_blank_when_not_corroborated(self):
-        self.check([(address, "", "", "") for address in (
-            "Av Exemplo 1, 01310-100",                         # Brazilian shape, nothing says Brazil
-            "Quadra 1, 72750-100, Brazil",                     # between two states' ranges
-            "9615 Example St, Springfield",                    # house number, not a Dutch postcode
-            "9615 NE Example St, Springfield",
-            "1 Example St, Cannon Beach, OR 97110",            # US ZIP, also a Guadeloupe code
-            "1 Example St, Atlanta, Georgia 30303, France",    # names another country
-            "1 Example Rd 048616",                             # digits only, nothing says Singapore
-            "1 High St, St Peter Port, Guernsey GY96 4VV",     # no such area, though GY9 exists
-            "1 Rue X, 75380 Paris, France",                    # a CEDEX-only code without CEDEX
-            "1 High St, St Peter Port GY1 1AA, France",        # names another country
-        )])
+    def test_numbers_that_are_not_postcodes_stay_blank(self):
+        r = random.Random(2)
+        shapes = ["Example St, call 555-01##", "Example St, call (###) 555-01##", "Example St, call 555 01##",
+                  "Plot ###-##, Sector ##", "H.No ##-###, Road ##", "####-### Example St", "#### Example St",
+                  "#### NE Example St", "##### Example St", "### ## Example St", "PO Box #####", "ref AB######"]
+        for shape in shapes:
+            for _ in range(40):
+                address = "".join(str(r.randint(0, 9)) if c == "#" else c for c in shape) + ", Town"
+                with self.subTest(address):
+                    # Six digits may be Indian: that is the documented default.
+                    self.assertIn(self.parser.parse(address)["countryCode"],
+                                  ("", "IN") if "######" in shape else ("",))
 
     @unittest.skipIf(core.yaml is None, "PyYAML is not installed")
     def test_built_in_defaults_match_config_yaml(self):
