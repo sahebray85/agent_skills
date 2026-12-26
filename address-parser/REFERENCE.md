@@ -43,6 +43,9 @@ skill's own testing -- exactly the class of bug documented below.
 - `AE` (UAE) is forced to `always_require_corroboration` even though its
   format looks ordinary -- its postal data is a synthetic Makani-style grid
   code, not a real postal system.
+- `NL` and the French territories (`GF`, `GP`, `PF`, `PM`, `RE`, `WF`) are forced
+  to `always_require_corroboration`: without another signal, `9615 Example St`
+  read as a Dutch code and `Cannon Beach, OR 97110` as Guadeloupe.
 - `IN` (India) is forced to `self_gating` even though its format is pure
   digits. India's map is an unusually complete, authoritative 165K-row
   India Post directory, so a bare 6-digit match validating against it is
@@ -86,6 +89,14 @@ France itself can now resolve correctly when its own name is in the text
 be wrong -- France has real rows in the postal map, it just was never on
 the old system's hand-curated country list).
 
+Two kinds of name overlap are not contradictions:
+
+- **A name inside a longer one.** Names are matched longest first, so "Northern
+  Ireland" isn't Ireland. `NAME_ALIASES` lists US places such as "New Jersey",
+  "Jersey City" and "New Mexico" for this reason.
+- **A state that shares a country's name.** "Atlanta, Georgia 30303, USA" is
+  accepted because the ZIP's own state is Georgia.
+
 ## Known limitations (found during this skill's own validation, not fixed)
 
 - **Extraction only sees the strict, official GeoNames regex.** Real
@@ -105,11 +116,14 @@ the old system's hand-curated country list).
   - Argentine codes 1000-1499 (Buenos Aires city): missing from GeoNames.
   - Brazilian street-level codes where the known codes on either side belong
     to different states, or with nothing else pointing at Brazil.
-- **Some addresses give a wrong or blank result:**
-  - A 4-digit house number followed by a word has the Dutch postcode shape, so
-    `9615 Example St` with nothing pointing elsewhere returns NL `9615`.
-  - `New Jersey` contains the country name Jersey, so the contradiction guard
-    drops the correct US ZIP.
+  - Dutch codes and French overseas codes with nothing else pointing at the
+    country: the price of not misreading US addresses (see `config.yaml`).
+- **A 6-digit code with no other signal is read as Indian if India has it.**
+  About 2-4% of Romanian, Russian and Singaporean codes, and 8% of Colombian
+  ones, are also Indian. Naming the country in the address prevents it.
+- **Part of a longer number can match.** A phone number in the address text,
+  such as `425-0100`, contains the Polish shape `25-010` and returns PL when
+  nothing points elsewhere.
 - **A historical pincode/state/countryCode value isn't always re-derivable
   from address1 alone.** If a downstream pipeline lets a human hand-correct
   a lookup column directly (bypassing the source address text) — the

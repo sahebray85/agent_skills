@@ -79,13 +79,16 @@ NAME_ALIASES = {
     "usa": "US", "america": "US",
     "uk": "GB", "britain": "GB", "great britain": "GB",
     "england": "GB", "scotland": "GB", "wales": "GB", "northern ireland": "GB",
-    "holland": "NL",
+    "holland": "NL", "netherlands": "NL",
+    "réunion": "RE",
     "uae": "AE", "dubai": "AE", "abu dhabi": "AE",
     "burma": "MM",
     "ivory coast": "CI",
     "south korea": "KR", "north korea": "KP",
     "russia": "RU",
     "vietnam": "VN",
+    # US places whose names contain a country's name.
+    "new jersey": "US", "jersey city": "US", "new mexico": "US",
 }
 
 # Short tokens (<=3 chars) are only trusted as a country signal when they
@@ -123,11 +126,14 @@ def load_config():
             "contradiction_penalty": -100,
         },
         "country_overrides": {
-            # iso2 -> "always_require_corroboration" | "never_attempt"
+            # Keep identical to config.yaml, which holds the reasons.
+            # iso2 -> "always_require_corroboration" | "self_gating" | "never_attempt"
             # e.g. AE's postal data is synthetic Makani-style, not a real
             # postal system -- keep requiring corroboration even though a
             # future GeoNames refresh might otherwise reclassify it.
             "AE": "always_require_corroboration",
+            **dict.fromkeys(("NL", "GF", "GP", "PF", "PM", "RE", "WF"), "always_require_corroboration"),
+            "IN": "self_gating",
         },
     }
     if yaml is None or not CONFIG_PATH.exists():
@@ -189,7 +195,8 @@ def build_name_to_iso2(country_info):
         mapping[info["name"].lower()] = iso2
     for alias, iso2 in NAME_ALIASES.items():
         mapping[alias] = iso2
-    return mapping
+    # Longest first: keyword_isos_in() relies on this order.
+    return dict(sorted(mapping.items(), key=lambda item: -len(item[0])))
 
 
 def build_dialcode_to_iso2(country_info):
@@ -266,17 +273,18 @@ class AddressParser:
         return []
 
     def keyword_isos_in(self, text):
+        """Longest name first, and each match is removed from the text, so
+        "New Jersey" isn't also read as Jersey."""
         text = text or ""
         hits = set()
         for name, iso2 in self.name_to_iso2.items():
             if len(name) <= SHORT_TOKEN_MAXLEN:
-                pat = r"\b" + re.escape(name.upper()) + r"\b"
-                if re.search(pat, text):  # case-sensitive on purpose
-                    hits.add(iso2)
+                pat = re.compile(r"\b" + re.escape(name.upper()) + r"\b")  # case-sensitive on purpose
             else:
-                pat = r"\b" + re.escape(name) + r"\b"
-                if re.search(pat, text, re.IGNORECASE):
-                    hits.add(iso2)
+                pat = re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
+            text, found = pat.subn("|", text)
+            if found:
+                hits.add(iso2)
         return hits
 
     # ---- candidate extraction ---------------------------------------------
@@ -395,12 +403,14 @@ class AddressParser:
         }
         return candidates, diagnostics
 
-    def check_contradiction(self, matched_iso2, address1):
+    def check_contradiction(self, matched_iso2, state, address1):
         """True if the text plainly names a DIFFERENT country than the match."""
         named = self.keyword_isos_in(address1)
         others = named - {matched_iso2}
         if matched_iso2 in CROWN_DEPENDENCIES:
             others.discard("GB")
+        # A state can share a country's name: "Atlanta, Georgia 30303, USA".
+        others.discard(self.name_to_iso2.get(state.lower()))
         return sorted(others) if others else []
 
     # ---- top-level entry point ---------------------------------------------
@@ -423,7 +433,7 @@ class AddressParser:
                 found = self.lookup(iso2, cand, address1 or "", corroboration_strength(iso2) > 0)
                 if found:
                     state, evidence = found
-                    contradictions = self.check_contradiction(iso2, address1)
+                    contradictions = self.check_contradiction(iso2, state, address1)
                     if contradictions:
                         continue  # text names a different country -- don't trust this guess
                     score = points["map_validated" if evidence == "map-validated" else "state_from_code_range"]
