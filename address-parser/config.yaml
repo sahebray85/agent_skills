@@ -42,6 +42,16 @@ confidence_points:
 #     rows in the knowledge/global_postal_code_map.csv.
 country_overrides:
   AE: always_require_corroboration  # UAE's postal data is synthetic Makani-style, not a real postal system
+  # Digits alone fit these too easily without another sign of the country.
+  # NL's map keys are 4 digits, so "9615 Example St" looked Dutch. The French
+  # territories' 97xxx/98xxx codes are also Oregon and Washington ZIPs.
+  NL: always_require_corroboration
+  GF: always_require_corroboration
+  GP: always_require_corroboration
+  PF: always_require_corroboration
+  PM: always_require_corroboration
+  RE: always_require_corroboration
+  WF: always_require_corroboration
   IN: self_gating  # India's map is a complete, authoritative 165K-row India Post
                     # directory -- a bare 6-digit match validating against it is
                     # safe on its own. Required so a genuinely-Indian address with
