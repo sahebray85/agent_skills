@@ -33,6 +33,11 @@ worth generating:
    fixed (see REFERENCE.md's "Known limitations" / "Why some countries
    need corroboration" sections) -- don't simplify them away for brevity.
 
+4. **A coordinate lookup** (postcode, city or country to a map point) -- this
+   one has no Python source in `core.py`. Follow
+   [REFERENCE.md](REFERENCE.md#looking-a-place-up) and load each
+   `postcodes/<CC>.csv.gz` on first use, not all of them at startup.
+
 ## Context for the Sharanaya Boutique backend specifically
 
 If the request is about the `POST /v1/customers` Java backend this
