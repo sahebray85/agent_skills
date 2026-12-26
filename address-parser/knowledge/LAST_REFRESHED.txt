@@ -1,3 +1,3 @@
-Knowledge data last refreshed: 2026-08-18
+Knowledge data last refreshed: 2026-12-26
 Refreshed by: scripts/refresh_knowledge.py (auto-triggered by cache_manager.py when stale, or run manually)
 Not refreshed by this script: india_pincode_state_map.csv, india_post_directory_source.csv (India Post), mauritius_post_office_codes.csv (user-supplied) -- replace by hand if a fresher copy exists.

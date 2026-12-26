@@ -23,15 +23,9 @@ worth generating:
    postalCode -> state`). Remember the CSV's postal-code column is
    Excel-safe-wrapped (`="12345"`) -- strip the `="..."` wrapper on load,
    same as `load_postal_map()` does.
-3. **The gating/corroboration decision** -- port `determine_country_candidates`
-   and `corroboration_strength` faithfully, including: the empirical
-   digit-vs-alpha classification (test the country's own regex against
-   synthetic all-digit strings, don't infer from the `@`/`#` format
-   string), the `config.yaml` country overrides, and the contradiction
-   guard (`check_contradiction`). Skipping any one of these three
-   reintroduces a real bug this skill's Python side already found and
-   fixed (see REFERENCE.md's "Known limitations" / "Why some countries
-   need corroboration" sections) -- don't simplify them away for brevity.
+3. **The matching rules** -- port all five from
+   [REFERENCE.md](REFERENCE.md#the-rules); each one prevents wrong results the
+   others don't. Test the port with `tests/cases.csv`.
 
 4. **A coordinate lookup** (postcode, city or country to a map point) -- this
    one has no Python source in `core.py`. Follow

@@ -5,30 +5,19 @@ Given a free-text address (optionally paired with a phone number for extra
 corroboration), returns the best-supported (postal_code, state, countryCode)
 triple, or blanks if nothing can be safely determined.
 
-SAFETY MODEL (read this before changing anything):
+SAFETY MODEL (read this before changing anything; REFERENCE.md has the why):
 
-1. A postal-code-shaped substring is only ever ACCEPTED if it also exists as
-   a real key in knowledge/global_postal_code_map.csv (or the India/Mauritius
-   overrides) for that specific country. Format-matching alone never wins --
-   this is what makes it safe to attempt a country's pattern speculatively.
-   One exception: a Brazilian street-level code, see brazil_state().
+1. A code only counts if it is a real key in the postcode map for that
+   country. One exception: Brazilian street-level codes, see brazil_state().
+2. A code must stand alone in the text, not be part of a longer number or word.
+3. A code without letters also needs a phone number or country name that
+   points at its country. India is the default: see INDIA in REFERENCE.md.
+4. The last country named in the text is the address's country. A match from
+   any other country is dropped, even if we can't resolve the named one.
 
-2. Countries whose postal-code format is pure digits (e.g. India, US, AU)
-   are "unsafe alone" -- the same 5-6 digit shape recurs across many
-   countries, so a coincidental cross-country collision is possible (this
-   bit a real customer once: a Paris arrondissement code, 75013, is also a
-   real Texas ZIP). These are only attempted when something else in the row
-   corroborates the country: the phone number's dial code, or the country's
-   own name appearing in the address text.
-
-3. Countries whose postal-code format includes letters (e.g. UK, Canada,
-   Ireland) are distinctive enough on their own -- attempted unconditionally,
-   self-gated by shape + map validation.
-
-4. Every accepted match is re-checked against the address text for an
-   explicit, different country name -- if the text plainly says "France"
-   but the winning match is a digit-country guess, the guess is dropped
-   rather than trusted (see check_contradiction()).
+These are rules about codes in general. When an address comes out wrong, find
+the rule that let it through rather than adding a case for its country, and
+add the address to tests/cases.csv.
 
 Format/classification data (which shape each country's postal code has, and
 the regex to extract it) comes straight from GeoNames' own reference file
@@ -46,6 +35,7 @@ real Saudi source (like the Mauritius file) is supplied.
 import csv
 import re
 import sys
+import unicodedata
 from bisect import bisect
 from collections import defaultdict
 from pathlib import Path
@@ -76,19 +66,38 @@ PHONE_PREFIX_PATH = KNOWLEDGE_DIR / "phone_country_prefixes.csv"
 # this deliberately when a real address is found using one -- don't guess
 # ahead of evidence, same discipline as the rest of this knowledge base.
 NAME_ALIASES = {
-    "usa": "US", "america": "US",
-    "uk": "GB", "britain": "GB", "great britain": "GB",
+    "us": "US", "u.s.": "US", "usa": "US", "u.s.a.": "US", "america": "US", "united states of america": "US",
+    "uk": "GB", "u.k.": "GB", "britain": "GB", "great britain": "GB",
     "england": "GB", "scotland": "GB", "wales": "GB", "northern ireland": "GB",
+    "eire": "IE", "republic of ireland": "IE",
+    "uae": "AE", "u.a.e.": "AE", "dubai": "AE", "abu dhabi": "AE",
     "holland": "NL", "netherlands": "NL",
-    "réunion": "RE",
-    "uae": "AE", "dubai": "AE", "abu dhabi": "AE",
-    "burma": "MM",
-    "ivory coast": "CI",
-    "south korea": "KR", "north korea": "KP",
-    "russia": "RU",
-    "vietnam": "VN",
+    "deutschland": "DE", "osterreich": "AT", "schweiz": "CH", "suisse": "CH", "svizzera": "CH",
+    "belgique": "BE", "belgie": "BE", "espana": "ES", "italia": "IT", "polska": "PL",
+    "sverige": "SE", "norge": "NO", "danmark": "DK", "suomi": "FI",
+    "czech republic": "CZ", "macedonia": "MK", "turkey": "TR", "turkiye": "TR",
+    "russia": "RU", "russian federation": "RU",
+    "brasil": "BR",
+    "india": "IN", "bharat": "IN",
+    "burma": "MM", "vietnam": "VN", "viet nam": "VN", "korea": "KR", "south korea": "KR",
+    "republic of korea": "KR", "north korea": "KP", "macau": "MO", "brunei darussalam": "BN",
+    "east timor": "TL", "timor-leste": "TL",
+    "palestine": "PS", "syrian arab republic": "SY",
+    "ivory coast": "CI", "cote d'ivoire": "CI", "congo": "CG", "swaziland": "SZ", "cape verde": "CV",
+    "holy see": "VA", "virgin islands (british)": "VG", "virgin islands (u.s.)": "VI",
+    "bonaire": "BQ", "cocos (keeling) islands": "CC",
     # US places whose names contain a country's name.
     "new jersey": "US", "jersey city": "US", "new mexico": "US",
+}
+
+# Territories with their own ISO code whose addresses often name the parent
+# country instead: that supports the match rather than contradicting it.
+TERRITORY_OF = {
+    **dict.fromkeys(("GG", "IM", "JE"), "GB"),
+    **dict.fromkeys(("AS", "GU", "MP", "PR", "VI"), "US"),
+    **dict.fromkeys(("BL", "GF", "GP", "MF", "MQ", "NC", "PF", "PM", "RE", "WF", "YT"), "FR"),
+    **dict.fromkeys(("FO", "GL"), "DK"),
+    "AX": "FI", "SJ": "NO",
 }
 
 # Short tokens (<=3 chars) are only trusted as a country signal when they
@@ -99,15 +108,37 @@ NAME_ALIASES = {
 SHORT_TOKEN_MAXLEN = 3
 
 # Crown dependencies use UK postcodes. GeoNames' own regex for them is too
-# narrow (it can't match "JE2 3AB"), so they borrow GB's, and an address
-# that also says "UK" is not a contradiction.
+# narrow (it can't match "JE2 3AB"), so they borrow GB's.
 CROWN_DEPENDENCIES = {"GG", "IM", "JE"}
+
+# What may follow a country name: punctuation, a line or text end, or a code.
+NAME_ENDS = re.compile(r"[ \t]*(?:[^\w\s]|[\r\n]|$|[A-Z]{0,4}-?\d)")
+COUNTRY_LABEL = re.compile(r"\bcountry\s*[:=-]\s*([^,;\n]*)", re.IGNORECASE)
 
 CEDEX_SUFFIX = re.compile(r"\s+CEDEX\b.*", re.IGNORECASE)
 
 
 def _clean_digits(s):
     return re.sub(r"\D", "", s or "")
+
+
+def _fold(text):
+    """Accents removed one character at a time, so positions don't move."""
+    return "".join(unicodedata.normalize("NFD", c)[0] for c in text or "")
+
+
+def _standalone(body):
+    """A pattern that doesn't match inside a longer number or word. A letter
+    may touch a leading digit: "Kolkata700001" is common, "9615 Ex|ample" is not."""
+    return re.compile(r"(?<!\d)(?<!\d[-/])(?<![A-Za-z](?=[A-Za-z]))(?:" + body + r")"
+                      r"(?!\d)(?![-/]\d)(?!(?<=[A-Za-z])[A-Za-z])", re.IGNORECASE)
+
+
+def _pattern_from_keys(codes):
+    """Regex for the shapes the map's own keys have, e.g. "CR 01" and "HS 02"."""
+    shapes = {re.sub(r"[A-Z]", "@", re.sub(r"\d", "#", code)) for code in codes}
+    return "|".join(re.escape(shape).replace(r"\#", r"\d").replace("@", "[A-Z]").replace(r"\ ", r"\s?")
+                    for shape in sorted(shapes, key=len, reverse=True))
 
 
 def load_config():
@@ -132,7 +163,6 @@ def load_config():
             # postal system -- keep requiring corroboration even though a
             # future GeoNames refresh might otherwise reclassify it.
             "AE": "always_require_corroboration",
-            **dict.fromkeys(("NL", "GF", "GP", "PF", "PM", "RE", "WF"), "always_require_corroboration"),
             "IN": "self_gating",
         },
     }
@@ -145,7 +175,8 @@ def load_config():
 
 
 def load_country_info():
-    """iso2 -> {name, dial, fmt, regex, is_digit_format, pattern}"""
+    """iso2 -> {name, dial, fmt, regex, is_digit_format, pattern}. Countries
+    without a postcode format are kept: their names still have to be recognised."""
     countries = {}
     with open(COUNTRY_INFO_PATH, encoding="utf-8") as f:
         for line in f:
@@ -155,8 +186,6 @@ def load_country_info():
             if len(cols) < 15:
                 continue
             iso2, name, dial, fmt, regex = cols[0], cols[4], cols[12], cols[13], cols[14]
-            if not fmt or not regex:
-                continue  # country has no postal-code concept at all
             pattern = None
             is_digit_format = True
             try:
@@ -177,7 +206,7 @@ def load_country_info():
                 body = regex.strip()
                 body = re.sub(r"^\^", "", body)
                 body = re.sub(r"\$$", "", body)
-                pattern = re.compile(body, re.IGNORECASE)
+                pattern = _standalone(body) if body else None
             except re.error:
                 pattern = None
             countries[iso2] = {
@@ -192,10 +221,10 @@ def load_country_info():
 def build_name_to_iso2(country_info):
     mapping = {}
     for iso2, info in country_info.items():
-        mapping[info["name"].lower()] = iso2
+        mapping[_fold(info["name"]).strip().lower()] = iso2
     for alias, iso2 in NAME_ALIASES.items():
         mapping[alias] = iso2
-    # Longest first: keyword_isos_in() relies on this order.
+    # Longest first: named_countries() relies on this order.
     return dict(sorted(mapping.items(), key=lambda item: -len(item[0])))
 
 
@@ -253,6 +282,14 @@ class AddressParser:
         self.name_to_iso2 = build_name_to_iso2(self.country_info)
         self.dialcode_to_iso2 = build_dialcode_to_iso2(self.country_info)
         self.postal_map = load_postal_map(self.country_info)
+        # GeoNames' regex doesn't fit its own codes for a few countries (BM, EC,
+        # HN...), and some with codes have no regex (MU): use the keys' shapes.
+        for iso2, codes in self.postal_map.items():
+            info = self.country_info.get(iso2)
+            sample = list(codes)[::max(1, len(codes) // 50)]
+            if info and sample and not any(set(self.candidates_for(iso2, code + self._sample_ending(iso2))) & codes.keys()
+                                           for code in sample):
+                info["pattern"] = _standalone(_pattern_from_keys(codes))
         self.cedex_map = {iso2: {CEDEX_SUFFIX.sub("", code): state for code, state in codes.items()
                                  if CEDEX_SUFFIX.search(code)}
                           for iso2, codes in self.postal_map.items()}
@@ -272,22 +309,41 @@ class AddressParser:
                 return list(self.dialcode_to_iso2[code])
         return []
 
-    def keyword_isos_in(self, text):
-        """Longest name first, and each match is removed from the text, so
-        "New Jersey" isn't also read as Jersey."""
-        text = text or ""
-        hits = set()
+    def named_countries(self, text):
+        """iso2 -> position of its last mention. Longest name first, and each
+        match is blanked out, so "New Jersey" isn't also read as Jersey. A
+        name followed by another word doesn't count: "12 Mali Street"."""
+        text = _fold(text)
+        mentions = []
         for name, iso2 in self.name_to_iso2.items():
-            if len(name) <= SHORT_TOKEN_MAXLEN:
-                pat = re.compile(r"\b" + re.escape(name.upper()) + r"\b")  # case-sensitive on purpose
-            else:
-                pat = re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
-            text, found = pat.subn("|", text)
-            if found:
-                hits.add(iso2)
-        return hits
+            short = len(name.replace(".", "")) <= SHORT_TOKEN_MAXLEN
+            if name not in text.lower():
+                continue
+            pattern = re.compile(r"(?<!\w)" + re.escape(name.upper() if short else name) + r"(?!\w)",
+                                 0 if short else re.IGNORECASE)  # short: case-sensitive on purpose
+            mentions += [(match.start(), match.end(), iso2) for match in pattern.finditer(text)]
+            text = pattern.sub(lambda match: "|" * len(match.group()), text)
+        return {iso2: start for start, end, iso2 in sorted(mentions) if NAME_ENDS.match(text, end)}
+
+    def keyword_isos_in(self, text):
+        return set(self.named_countries(text))
+
+    def names_unknown_country(self, text):
+        """True for "Country: X" when X isn't a country we recognise."""
+        label = COUNTRY_LABEL.search(text or "")
+        return bool(label and label.group(1).strip() and not self._labelled_country(label.group(1)))
+
+    def _labelled_country(self, value):
+        value = _fold(value).strip(" .")
+        return self.named_countries(value) or value.upper() in self.country_info
 
     # ---- candidate extraction ---------------------------------------------
+
+    @staticmethod
+    def _sample_ending(iso2):
+        """What follows the area key in a full code, where the map holds only the area."""
+        return {**dict.fromkeys(("GB", "GG", "IM", "JE"), " 1AA"), "CA": " 1A1", "IE": " A1A1",
+                "NL": " AB", "MT": " 1234"}.get(iso2, "")
 
     def candidates_for(self, iso2, text):
         """Each match yields several key VARIANTS to try against the map,
@@ -388,9 +444,9 @@ class AddressParser:
                 digit_isos_available.discard(iso)
                 alpha_isos_available.discard(iso)
 
-        digit_from_phone = phone_isos & digit_isos_available
-        digit_from_keyword = keyword_isos & digit_isos_available
-        digit_candidates = digit_from_phone | digit_from_keyword
+        signalled = phone_isos | keyword_isos
+        digit_candidates = {iso for iso in digit_isos_available
+                            if iso in signalled or TERRITORY_OF.get(iso) in signalled}
 
         # alpha formats only need to be present in our knowledge base to
         # attempt -- shape + map-validation is enough gating on its own.
@@ -404,38 +460,46 @@ class AddressParser:
         return candidates, diagnostics
 
     def check_contradiction(self, matched_iso2, state, address1):
-        """True if the text plainly names a DIFFERENT country than the match."""
-        named = self.keyword_isos_in(address1)
-        others = named - {matched_iso2}
-        if matched_iso2 in CROWN_DEPENDENCIES:
-            others.discard("GB")
-        # A state can share a country's name: "Atlanta, Georgia 30303, USA".
-        others.discard(self.name_to_iso2.get(state.lower()))
-        return sorted(others) if others else []
+        """True if the address is in a DIFFERENT country than the match: the
+        last one named, as addresses end with their country."""
+        if self.names_unknown_country(address1):
+            return True
+        named = self.named_countries(address1)
+        if not named:
+            return False
+        last = max(named, key=named.get)
+        return (last not in (matched_iso2, TERRITORY_OF.get(matched_iso2))
+                # A state can share a country's name: "Atlanta, Georgia 30303".
+                and last != self.name_to_iso2.get(_fold(state).lower()))
 
     # ---- top-level entry point ---------------------------------------------
 
     def parse(self, address1, phone=None):
         candidates, diag = self.determine_country_candidates(phone, address1 or "")
         points = self.config["confidence_points"]
+        overrides = self.config.get("country_overrides", {})
         # Try independently-corroborated candidates (phone dial-code and/or
         # a country-name keyword actually found in the text) before
         # falling back to a self-gated-only alpha-format match. Without
         # this, an alphabetically-early self-gated country can coincidentally
         # validate against the map (e.g. "TA14" inside an email address
         # happens to be a real UK postcode) and win over the genuinely
-        # corroborated country purely on alphabetical luck.
+        # corroborated country purely on alphabetical luck. A territory goes
+        # before its parent: GeoNames also lists JE2 under GB.
         def corroboration_strength(iso2):
-            return (iso2 in diag["phone_isos"]) + (iso2 in diag["keyword_isos"])
-        candidates = sorted(candidates, key=lambda iso2: (-corroboration_strength(iso2), iso2))
+            return sum(iso2 in diag[signal] or TERRITORY_OF.get(iso2) in diag[signal]
+                       for signal in ("phone_isos", "keyword_isos"))
+        candidates = sorted(candidates, key=lambda iso2: (-corroboration_strength(iso2), iso2 not in TERRITORY_OF, iso2))
         for iso2 in candidates:
             for cand in self.candidates_for(iso2, address1):  # already ordered: last-in-text, most-specific first
                 found = self.lookup(iso2, cand, address1 or "", corroboration_strength(iso2) > 0)
                 if found:
                     state, evidence = found
-                    contradictions = self.check_contradiction(iso2, state, address1)
-                    if contradictions:
-                        continue  # text names a different country -- don't trust this guess
+                    if (not re.search("[A-Za-z]", cand) and not corroboration_strength(iso2)
+                            and overrides.get(iso2) != "self_gating"):
+                        continue  # digits alone: something else must point at the country
+                    if self.check_contradiction(iso2, state, address1):
+                        continue
                     score = points["map_validated" if evidence == "map-validated" else "state_from_code_range"]
                     reasons = [evidence]
                     if iso2 in diag["phone_isos"]:

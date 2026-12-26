@@ -1,0 +1,59 @@
+address,phone,postalCode,countryCode,state,why
+"1 Example St, St Peter Port, Guernsey GY1 1AA",,GY1,GG,,UK-format code
+"5 Example St, St Helier, JE23AB",,JE2,JE,,no space
+"3 Example Rd, Douglas, Isle of Man IM1 1AA, UK",,IM1,IM,,naming the UK is not a contradiction
+"1 Example St, St Peter Port, Guernsey GY96 4VV",,,,,"no such area, though GY9 exists"
+"10 Example St, London SW1A 2AA",,SW1A,GB,England,letters in the code are evidence enough
+"1 Example St, Belfast, Northern Ireland BT1 1AA",,BT1,GB,Northern Ireland,a name inside a longer name
+"1 Example St, Toronto M5V 2T6, Canada",,M5V,CA,Ontario,
+"1 Example St, Dublin D01 F5P2, Ireland",,D01,IE,Leinster,
+"Example 1, Valletta VLT 1117, Malta",,VLT,MT,Il-Belt Valletta,
+"1 Example Pl, Singapore 048616",,048616,SG,,country without states
+"1 Example Rd 048616",,,,,digits alone
+"1 Example Ave, New York, NY 10118-0110, USA",,10118,US,New York,ZIP+4
+"1 Example Ave, New York, NY 10118, U.S.A.",,10118,US,New York,dotted abbreviation
+"1 Example Ave, New York, NY 10118",+12125550100,10118,US,New York,phone is the evidence
+"1 Example St, Newark, New Jersey 07102",,07102,US,New Jersey,not the country Jersey
+"1 Example St, Santa Fe, New Mexico 87501, USA",,87501,US,New Mexico,not the country Mexico
+"1 Example St, Atlanta, Georgia 30303, USA",,30303,US,Georgia,the last country named wins
+"1 Example St, Jamaica, NY 11432, USA",,11432,US,New York,the last country named wins
+"1 Example St, Atlanta, Georgia 30303, France",,,,,names another country
+"1 Example St, San Juan 00901, USA",,00901,PR,San Juan,territory named by its parent country
+"1 Example St, Cannon Beach, OR 97110",,,,,"US ZIP, also a Guadeloupe code"
+"1 Rue X, 97110 Pointe-a-Pitre, France",,97110,GP,Guadeloupe,territory named by its parent country
+"1 Rue X, 97400 Saint-Denis, Réunion",,97400,RE,Réunion,accented name
+"1 Rue X, 75008 Paris, France",,75008,FR,Île-de-France,
+"1 Rue X, 75380 Paris CEDEX 08, France",,75380,FR,Île-de-France,CEDEX
+"1 Rue X, 75380 Paris, France",,,,,a CEDEX-only code without CEDEX
+"Voorbeeld 1, 1012 AB Amsterdam, Netherlands",,1012,NL,North Holland,
+"9615 Example St, Springfield",,,,,house number
+"9615 NE Example St, Springfield",,,,,house number
+"Calle 1, X5000ABC Cordoba, Argentina",,5000,AR,Cordoba,letters around the digits
+"Calle 1, Quito 170102, Ecuador",,170102,EC,Pichincha,GeoNames' pattern doesn't fit its own codes
+"Iela 1, Riga, LV-1001, Latvia",,LV-1001,LV,Riga,prefix is part of the key
+"Av Exemplo 1, Sao Paulo 01310-100, Brasil",,01310-100,BR,Sao Paulo,street-level code
+"Av Exemplo 1, 01310-100",,,,,nothing says Brazil
+"Quadra 1, 72750-100, Brazil",,,,,between two states' ranges
+"1-1 Example, Tokyo 100-0001, Japan",,100-0001,JP,Tokyo To,
+"ul. Example 1, 00-002 Warszawa, Poland",,00-002,PL,Mazovia,
+"1 Example St, Springfield, call 425-0100",,,,,phone number
+"Plot 89-430, Road 12, Town",,,,,plot number
+"Example 1, 110 00 Praha, Czech Republic",,110 00,CZ,Hlavní město Praha,common name
+"1 Example Rd, Bengaluru 560001",,560001,IN,KARNATAKA,India is the default when nothing names another country
+"1 Example Rd, Kochi 682001",+12125550100,682001,IN,KERALA,"a foreign phone doesn't rule out India"
+"1 Example Rd, Singapore 560034",,,,,"names another country, though India has this code"
+"1 Example Rd, Doha 110001, Qatar",,,,,names a country without postcodes
+"1 Example Rd, Town 110001, Country: Narnia",,,,,names a country we don't recognise
+"1 Example Rd, Bucharest 110001, Romania",,110001,RO,Argeş,named country beats the Indian code
+"1 Example Rd, Bucharest 110001",+40215550100,110001,RO,Argeş,phone beats the Indian default
+"1 Example Rd, Town 5600012",,,,,part of a longer number
+"12 Mali Street, Kolkata 700001",,700001,IN,WEST BENGAL,a street named after a country
+"China Bazar Rd, Chennai-600001",,600001,IN,TAMIL NADU,a street named after a country
+"1 Example Rd Kolkata700001",,700001,IN,WEST BENGAL,no space before the code
+"1 Example Rd
+Kolkata 700001
+India
+Ph +91 98300 00000",,700001,IN,WEST BENGAL,several lines
+"1 Rue X
+75008 Paris
+France",,75008,FR,Île-de-France,several lines

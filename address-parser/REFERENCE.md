@@ -10,51 +10,45 @@ Every parse combines up to three independent signals, computed in `AddressParser
   NANP has ~20 member territories sharing `+1`, and without a real area-code
   table there's no way to pick further; US/CA are the dominant real-world
   case for this pair.
-- **Country-name keyword** (`keyword_isos_in`): the country's own name (or a
-  known alias -- `NAME_ALIASES` in core.py) found in the address text.
-  Names/aliases of 3 characters or fewer (`UK`, `US`, `IN`...) are matched
-  **case-sensitively** only -- matched case-insensitively, `"in"` (the
-  English preposition) would false-positive on nearly every address.
+- **Country-name keyword** (`named_countries`): a country's name or alias
+  (`NAME_ALIASES`) in the text, for every country, including those without
+  postcodes. Accents are ignored and longer names match first, so "New Jersey"
+  isn't Jersey and "Northern Ireland" isn't Ireland. A name counts only where an
+  address would put one: before punctuation, a line end or a code. "12 Mali
+  Street" doesn't name Mali. Short names (`UK`, `US`, `UAE`) are case-sensitive.
 - **Format shape**: whether the extracted candidate's shape (digits only,
   vs. containing letters) matches a real, known postal-code pattern for a
   candidate country, AND the extracted value exists as a real key in
   `knowledge/global_postal_code_map.csv` (or the India/Mauritius overrides).
 
-## Why some countries need corroboration and others don't
+## The rules
 
-Countries are classified **empirically**, not by looking at the human-
-readable format string: `core.py` tests each country's *original, anchored*
-GeoNames regex against synthetic all-digit strings of length 3-10. If any
-of them fully match, the format can produce a bare-digit result and is
-classified `digit` (needs phone or keyword corroboration before being
-attempted). Otherwise it's `alpha` (self-gating -- attempted unconditionally,
-gated only by shape + map validation).
+Fix a wrong result by finding the rule that let it through, not by adding a case
+for its country. Every rule below replaced several such cases.
 
-This matters because the naive alternative -- checking for a literal `@`
-(letter placeholder) in the format string -- is wrong for real cases:
-Argentina's official format is `@####@@@`, but the leading and trailing
-letters are *optional* in the actual regex (`^[A-Z]?\d{4}[A-Z]{0,3}$`), so a
-plain 4-digit string satisfies it. Classifying Argentina as self-gating on
-the `@` alone let a coincidental digit sequence from an unrelated
-US 5+-digit ZIP falsely validate as an Argentine postal code during this
-skill's own testing -- exactly the class of bug documented below.
+1. **A code must be a real key** in the postcode map for its country.
+2. **A code must stand alone**, not sit inside a longer number or word.
+   Otherwise a phone number `425-0100` contains Polish `25-010`, and Indian
+   `700001` contains a US ZIP.
+3. **A code without letters needs another signal**: a phone number or a name
+   pointing at its country. A 4 to 6 digit number is a valid code somewhere, or
+   a house number. Letters (`SW1A 2AA`) are evidence enough.
+4. **India is the default** (`IN: self_gating` in `config.yaml`). A 6-digit code
+   in India's directory is Indian unless something points at another country. A
+   foreign phone alone doesn't rule India out, because customers in India do have
+   them, but it wins if its own country has that code too. Known cost: 2-4% of
+   Romanian, Russian and Singaporean codes are also Indian, so with neither
+   country nor phone they read as Indian.
+5. **The last country named is the address's country.** A match from any other
+   country is dropped, also when the named country has no postcodes (Qatar) or
+   follows a `Country:` label and isn't recognised. "Jamaica, NY 11432, USA" is
+   in the US. Two names don't conflict: a territory's parent (`TERRITORY_OF`:
+   Jersey and UK, Guadeloupe and France), and a state that shares a country's
+   name (Georgia).
 
-`config.yaml`'s `country_overrides` can force a country either direction:
-- `AE` (UAE) is forced to `always_require_corroboration` even though its
-  format looks ordinary -- its postal data is a synthetic Makani-style grid
-  code, not a real postal system.
-- `NL` and the French territories (`GF`, `GP`, `PF`, `PM`, `RE`, `WF`) are forced
-  to `always_require_corroboration`: without another signal, `9615 Example St`
-  read as a Dutch code and `Cannon Beach, OR 97110` as Guadeloupe.
-- `IN` (India) is forced to `self_gating` even though its format is pure
-  digits. India's map is an unusually complete, authoritative 165K-row
-  India Post directory, so a bare 6-digit match validating against it is
-  safe. This override exists because of a real case found during this
-  skill's validation: a genuinely Indian address (Kochi, Kerala) paired
-  with a `+1` NANP phone number -- the mirror image of the Sharanaya
-  Boutique dataset's own documented P2-37 pattern (a fake-looking Indian
-  phone masking a real foreign address). Requiring corroboration for India
-  would have silently failed this and every case like it.
+Whether a country's format counts as digits is tested, not read from GeoNames'
+format string: Argentina's `@####@@@` looks lettered, but its letters are
+optional.
 
 ## Per-country code handling
 
@@ -62,8 +56,9 @@ GeoNames' regex and its postcode list don't always agree, so `core.py` adjusts
 these before the map lookup:
 
 - **GG, IM, JE:** use GB's regex, because GeoNames' own can't match `JE2 3AB`.
-  The outward code must match exactly. An address that also says "UK" is not a
-  contradiction.
+  The outward code must match exactly.
+- **BM, EC, HN, MU and others** whose regex is missing or doesn't fit their own
+  codes: the shapes of the map's keys are used instead (`_pattern_from_keys`).
 - **US:** `10118-0110` is looked up as `10118`.
 - **AR:** `X5000ABC` is looked up as `5000`.
 - **LV:** `1001` is looked up as `LV-1001`.
@@ -73,29 +68,6 @@ these before the map lookup:
   takes its state from the known codes on either side, if both belong to one
   state and the phone or text points at Brazil. The code itself is not proven to
   exist, so it scores lower, with the reason `state from code range`.
-
-## The contradiction guard
-
-Every accepted match is checked against `keyword_isos_in(address1)`: if the
-text names a country other than the one that matched, the match is dropped
-rather than trusted (`check_contradiction`). This generalizes a bug found
-and fixed in the Sharanaya Boutique project this knowledge base came from:
-a French customer's Paris arrondissement code (`75013`) is *also* a real
-Texas ZIP, and a phone-only signal let it resolve as Texas. Generalizing
-the country-keyword table to all ~250 countries (instead of a hand-picked
-`FR`/`DE` blocklist) means this guard now applies uniformly, and also means
-France itself can now resolve correctly when its own name is in the text
-(previously excluded entirely as "no data available", which turned out to
-be wrong -- France has real rows in the postal map, it just was never on
-the old system's hand-curated country list).
-
-Two kinds of name overlap are not contradictions:
-
-- **A name inside a longer one.** Names are matched longest first, so "Northern
-  Ireland" isn't Ireland. `NAME_ALIASES` lists US places such as "New Jersey",
-  "Jersey City" and "New Mexico" for this reason.
-- **A state that shares a country's name.** "Atlanta, Georgia 30303, USA" is
-  accepted because the ZIP's own state is Georgia.
 
 ## Known limitations (found during this skill's own validation, not fixed)
 
@@ -109,21 +81,12 @@ Two kinds of name overlap are not contradictions:
   of using the authoritative per-country regex for the other ~120
   countries rather than hand-tuning one more.
 - **Some valid codes return blank:**
-  - Countries GeoNames gives no state for have no rows, for example ZA, RS and
-    SI. Only GG, IM, JE and SG are kept without one (`STATELESS_COUNTRIES` in
-    `refresh_knowledge.py`), and they return a blank `state`. Check how a
-    country's format behaves without corroboration before adding it there.
   - Argentine codes 1000-1499 (Buenos Aires city): missing from GeoNames.
   - Brazilian street-level codes where the known codes on either side belong
-    to different states, or with nothing else pointing at Brazil.
-  - Dutch codes and French overseas codes with nothing else pointing at the
-    country: the price of not misreading US addresses (see `config.yaml`).
-- **A 6-digit code with no other signal is read as Indian if India has it.**
-  About 2-4% of Romanian, Russian and Singaporean codes, and 8% of Colombian
-  ones, are also Indian. Naming the country in the address prevents it.
-- **Part of a longer number can match.** A phone number in the address text,
-  such as `425-0100`, contains the Polish shape `25-010` and returns PL when
-  nothing points elsewhere.
+    to different states.
+  - An Indian PIN written with a space (`700 001`).
+- **Some places have no state**, so `state` is blank for a correct match: SG, GG,
+  IM, JE, ZA, RS, SI and others GeoNames gives none for.
 - **A historical pincode/state/countryCode value isn't always re-derivable
   from address1 alone.** If a downstream pipeline lets a human hand-correct
   a lookup column directly (bypassing the source address text) — the
@@ -275,8 +238,8 @@ or a state from a city, but a map can tolerate more than a parser can:
   keep what the customer wrote.
 - With several cities of one name and no matching state, return blank. "Most
   populated" is a guess, fine for a dot on a map only.
-- State names differ from `global_postal_code_map.csv` for about 5,800
-  postcodes, mostly in Germany. Choose one set before mixing them.
+- Build these files and `global_postal_code_map.csv` from the same GeoNames
+  download. State names change between downloads (`Vlaanderen`, then `Flanders`).
 
 ### Licences
 
