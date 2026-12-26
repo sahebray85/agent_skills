@@ -46,6 +46,11 @@ from cache_manager import KNOWLEDGE_DIR, LOCK_PATH, read_meta, write_meta  # noq
 COUNTRY_INFO_URL = "https://download.geonames.org/export/dump/countryInfo.txt"
 POSTAL_ZIP_URL = "https://download.geonames.org/export/zip/allCountries.zip"
 
+# Places with no states, kept with a blank one. Add others one at a time:
+# AE's rows are building numbers, and GL's 4-digit codes would match house
+# numbers with no other sign of the country.
+STATELESS_COUNTRIES = {"GG", "IM", "JE", "SG"}
+
 
 def refresh_country_info():
     dest = KNOWLEDGE_DIR / "geonames_country_info.txt"
@@ -72,7 +77,7 @@ def refresh_postal_map():
                 continue
             country, postal, state = cols[0], cols[1], cols[3]
             raw_rows += 1
-            if state:
+            if state or country in STATELESS_COUNTRIES:
                 votes[(country, postal)][state] += 1
 
     dest = KNOWLEDGE_DIR / "global_postal_code_map.csv"

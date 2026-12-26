@@ -11,6 +11,7 @@ SAFETY MODEL (read this before changing anything):
    a real key in knowledge/global_postal_code_map.csv (or the India/Mauritius
    overrides) for that specific country. Format-matching alone never wins --
    this is what makes it safe to attempt a country's pattern speculatively.
+   One exception: a Brazilian street-level code, see brazil_state().
 
 2. Countries whose postal-code format is pure digits (e.g. India, US, AU)
    are "unsafe alone" -- the same 5-6 digit shape recurs across many
@@ -45,6 +46,7 @@ real Saudi source (like the Mauritius file) is supplied.
 import csv
 import re
 import sys
+from bisect import bisect
 from collections import defaultdict
 from pathlib import Path
 
@@ -93,6 +95,13 @@ NAME_ALIASES = {
 # necessary in phase2/enrich_pincode_global.py this session.
 SHORT_TOKEN_MAXLEN = 3
 
+# Crown dependencies use UK postcodes. GeoNames' own regex for them is too
+# narrow (it can't match "JE2 3AB"), so they borrow GB's, and an address
+# that also says "UK" is not a contradiction.
+CROWN_DEPENDENCIES = {"GG", "IM", "JE"}
+
+CEDEX_SUFFIX = re.compile(r"\s+CEDEX\b.*", re.IGNORECASE)
+
 
 def _clean_digits(s):
     return re.sub(r"\D", "", s or "")
@@ -110,6 +119,7 @@ def load_config():
             "phone_corroborated": 20,
             "keyword_corroborated": 20,
             "alpha_format_self_gated": 15,
+            "state_from_code_range": 25,
             "contradiction_penalty": -100,
         },
         "country_overrides": {
@@ -168,6 +178,8 @@ def load_country_info():
                 "name": name, "dial": dial, "fmt": fmt, "regex": regex,
                 "is_digit_format": is_digit_format, "pattern": pattern,
             }
+    for iso2 in CROWN_DEPENDENCIES:
+        countries[iso2]["pattern"] = countries["GB"]["pattern"]
     return countries
 
 
@@ -234,6 +246,10 @@ class AddressParser:
         self.name_to_iso2 = build_name_to_iso2(self.country_info)
         self.dialcode_to_iso2 = build_dialcode_to_iso2(self.country_info)
         self.postal_map = load_postal_map(self.country_info)
+        self.cedex_map = {iso2: {CEDEX_SUFFIX.sub("", code): state for code, state in codes.items()
+                                 if CEDEX_SUFFIX.search(code)}
+                          for iso2, codes in self.postal_map.items()}
+        self._brazil_codes = sorted(self.postal_map.get("BR", {}))
         self._dial_codes_by_len = sorted(self.dialcode_to_iso2, key=len, reverse=True)
 
     # ---- signal detection -------------------------------------------------
@@ -291,7 +307,9 @@ class AddressParser:
             no_space = re.sub(r"\s+", "", raw)
             first_token = collapsed.split(" ")[0]
             variants = [collapsed, no_space, first_token]
-            if not info["is_digit_format"]:
+            if iso2 in CROWN_DEPENDENCIES:
+                variants = [no_space[:-3]]  # exactly the outward code: "GY96 4VV" is not GY9
+            elif not info["is_digit_format"]:
                 # Alphanumeric formats often have a short area/routing-key
                 # PREFIX that's all our map has state-level data for (e.g.
                 # Ireland's Eircode "D15X4Y0" -> map key "D15"), and real
@@ -303,10 +321,43 @@ class AddressParser:
                 # numeric prefix risks colliding with an unrelated
                 # country's own full-length numeric code.
                 variants += [no_space[:4], no_space[:3], no_space[:2]]
+            if re.fullmatch(r"\d{5}-\d{4}", raw):  # US ZIP+4: the map holds the 5-digit ZIP
+                variants.append(raw[:5])
+            if iso2 == "AR":  # "X5000ABC": the map holds the digits
+                variants.append(_clean_digits(raw))
+            if iso2 == "LV":  # GeoNames' regex leaves out the "LV-" the map key has
+                variants.append("LV-" + _clean_digits(raw))
             for variant in variants:
                 if variant and variant not in out:
                     out.append(variant)
         return out
+
+    def lookup(self, iso2, code, text, corroborated):
+        """(state, reason) for a code, or None when nothing supports it."""
+        codes = self.postal_map.get(iso2, {})
+        if code in codes:
+            return codes[code], "map-validated"
+        # A CEDEX code only counts when the text says CEDEX right after it:
+        # "75380 Paris CEDEX 08".
+        if (code in self.cedex_map.get(iso2, {})
+                and re.search(re.escape(code) + r"\b\D*\bCEDEX\b", text, re.IGNORECASE)):
+            return self.cedex_map[iso2][code], "map-validated"
+        if iso2 == "BR" and corroborated:
+            state = self.brazil_state(code)
+            if state:
+                return state, "state from code range"
+        return None
+
+    def brazil_state(self, code):
+        """GeoNames lists only Brazil's general codes, but each state owns
+        unbroken code ranges: when the known codes on both sides belong to
+        one state, so does this code. Blank on a border between states."""
+        if not re.fullmatch(r"\d{5}-\d{3}", code):
+            return ""
+        position = bisect(self._brazil_codes, code)
+        neighbours = {self.postal_map["BR"][known]
+                      for known in self._brazil_codes[max(position - 1, 0):position + 1]}
+        return neighbours.pop() if len(neighbours) == 1 and 0 < position < len(self._brazil_codes) else ""
 
     def determine_country_candidates(self, phone, address1):
         phone_isos = set(self.dial_isos_from_phone(phone))
@@ -348,6 +399,8 @@ class AddressParser:
         """True if the text plainly names a DIFFERENT country than the match."""
         named = self.keyword_isos_in(address1)
         others = named - {matched_iso2}
+        if matched_iso2 in CROWN_DEPENDENCIES:
+            others.discard("GB")
         return sorted(others) if others else []
 
     # ---- top-level entry point ---------------------------------------------
@@ -367,12 +420,14 @@ class AddressParser:
         candidates = sorted(candidates, key=lambda iso2: (-corroboration_strength(iso2), iso2))
         for iso2 in candidates:
             for cand in self.candidates_for(iso2, address1):  # already ordered: last-in-text, most-specific first
-                if cand in self.postal_map.get(iso2, {}):
+                found = self.lookup(iso2, cand, address1 or "", corroboration_strength(iso2) > 0)
+                if found:
+                    state, evidence = found
                     contradictions = self.check_contradiction(iso2, address1)
                     if contradictions:
                         continue  # text names a different country -- don't trust this guess
-                    score = points["map_validated"]
-                    reasons = ["map-validated"]
+                    score = points["map_validated" if evidence == "map-validated" else "state_from_code_range"]
+                    reasons = [evidence]
                     if iso2 in diag["phone_isos"]:
                         score += points["phone_corroborated"]
                         reasons.append("phone-corroborated")
@@ -384,7 +439,7 @@ class AddressParser:
                         reasons.append("self-gating format")
                     return {
                         "postalCode": cand, "countryCode": iso2,
-                        "state": self.postal_map[iso2][cand],
+                        "state": state,
                         "confidence": score, "reasons": reasons,
                         "diagnostics": diag,
                     }

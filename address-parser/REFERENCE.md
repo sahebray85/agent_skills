@@ -53,6 +53,24 @@ skill's own testing -- exactly the class of bug documented below.
   phone masking a real foreign address). Requiring corroboration for India
   would have silently failed this and every case like it.
 
+## Per-country code handling
+
+GeoNames' regex and its postcode list don't always agree, so `core.py` adjusts
+these before the map lookup:
+
+- **GG, IM, JE:** use GB's regex, because GeoNames' own can't match `JE2 3AB`.
+  The outward code must match exactly. An address that also says "UK" is not a
+  contradiction.
+- **US:** `10118-0110` is looked up as `10118`.
+- **AR:** `X5000ABC` is looked up as `5000`.
+- **LV:** `1001` is looked up as `LV-1001`.
+- **FR, GF, GP, MQ, RE:** a CEDEX code (`75380 Paris CEDEX 08`) counts only when
+  the word CEDEX follows it, and returns the 5 digits.
+- **BR:** GeoNames lists general codes only. A street-level code (`01310-100`)
+  takes its state from the known codes on either side, if both belong to one
+  state and the phone or text points at Brazil. The code itself is not proven to
+  exist, so it scores lower, with the reason `state from code range`.
+
 ## The contradiction guard
 
 Every accepted match is checked against `keyword_isos_in(address1)`: if the
@@ -79,20 +97,19 @@ the old system's hand-curated country list).
   attempt a fully whitespace-tolerant re-scan. Trade-off accepted in favor
   of using the authoritative per-country regex for the other ~120
   countries rather than hand-tuning one more.
-- **Some valid codes return blank** (checked 2026-12-26):
-  - GG, JE, IM and SG have no rows in `global_postal_code_map.csv`, because
-    GeoNames gives them no state and `refresh_knowledge.py` keeps only rows
-    with one.
-  - US ZIP+4 (`10118-0110`): the map holds 5-digit ZIPs and the `-0110` isn't
-    stripped.
-  - French CEDEX codes: the map key includes the suffix (`01001 CEDEX`), but
-    the regex extracts only the digits.
-  - Argentine codes written in full (`X5000ABC`): the map holds `5000` and the
-    letters aren't stripped. Codes 1000-1499 (Buenos Aires city) are missing
-    from GeoNames altogether.
-  - Latvian codes: the regex extracts `1001` from `LV-1001`, and the map key is
-    `LV-1001`.
-  - Brazilian street-level codes: GeoNames lists general codes only.
+- **Some valid codes return blank:**
+  - Countries GeoNames gives no state for have no rows, for example ZA, RS and
+    SI. Only GG, IM, JE and SG are kept without one (`STATELESS_COUNTRIES` in
+    `refresh_knowledge.py`), and they return a blank `state`. Check how a
+    country's format behaves without corroboration before adding it there.
+  - Argentine codes 1000-1499 (Buenos Aires city): missing from GeoNames.
+  - Brazilian street-level codes where the known codes on either side belong
+    to different states, or with nothing else pointing at Brazil.
+- **Some addresses give a wrong or blank result:**
+  - A 4-digit house number followed by a word has the Dutch postcode shape, so
+    `9615 Example St` with nothing pointing elsewhere returns NL `9615`.
+  - `New Jersey` contains the country name Jersey, so the contradiction guard
+    drops the correct US ZIP.
 - **A historical pincode/state/countryCode value isn't always re-derivable
   from address1 alone.** If a downstream pipeline lets a human hand-correct
   a lookup column directly (bypassing the source address text) — the
