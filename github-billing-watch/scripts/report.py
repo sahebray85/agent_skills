@@ -21,9 +21,9 @@ GB = 1024 ** 3
 WARNINGS = []
 
 PKG_QUERY = """
-query($org:String!, $cursor:String) {
+query($org:String!, $cursor:String, $size:Int!) {
   organization(login:$org) {
-    packages(first:20, after:$cursor) {
+    packages(first:$size, after:$cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
         name
@@ -116,14 +116,20 @@ def lock_signals(org, enterprise, repos):
 
 
 def package_sizes(org):
-    rows, cursor, truncated = [], None, False
+    rows, cursor, truncated, size = [], None, False, 20
     while True:
-        args = ["graphql", "-f", f"query={PKG_QUERY}", "-f", f"org={org}"] + (["-f", f"cursor={cursor}"] if cursor else [])
-        page = gh(*args)["data"]["organization"]["packages"]
+        args = ["graphql", "-f", f"query={PKG_QUERY}", "-f", f"org={org}", "-F", f"size={size}"] + (["-f", f"cursor={cursor}"] if cursor else [])
+        try:
+            page = gh(*args)["data"]["organization"]["packages"]
+        except RuntimeError as e:
+            if "resource limits" not in str(e).lower() or size == 1:
+                raise
+            size //= 2  # GitHub caps the cost of one query: ask for fewer packages at a time
+            continue
         for p in page["nodes"]:
             vs = p["versions"]
-            size = sum(f["size"] or 0 for v in vs["nodes"] for f in v["files"]["nodes"])
-            rows.append((p["name"], (p["repository"] or {}).get("name", "?"), vs["totalCount"], size))
+            total = sum(f["size"] or 0 for v in vs["nodes"] for f in v["files"]["nodes"])
+            rows.append((p["name"], (p["repository"] or {}).get("name", "?"), vs["totalCount"], total))
             truncated |= vs["totalCount"] > len(vs["nodes"]) or any(
                 v["files"]["totalCount"] > len(v["files"]["nodes"]) for v in vs["nodes"])
         if not page["pageInfo"]["hasNextPage"]:

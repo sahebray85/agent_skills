@@ -189,5 +189,8 @@ Reply here if anything looks wrong.
 - **sor-service**: fully automated. `release-pr.yml` and `scripts/release/` handle the PR; `ci_release.yml`
   publishes the notes. Versions come from git tags (`scripts/release/version.sh`) and are never committed. See
   `docs/BRANCHING_STRATEGY.md#releasing`.
+- **api-gateway-service**: automated the same way since PR #56 (2026-11-29); its `scripts/release/release-pr.sh`
+  is byte-identical to sor-service's. Its only documentation is `CLAUDE.md` (no `README.md` or `docs/`), so the
+  docs audit greps `CLAUDE.md`. The dry run works here too. See `CLAUDE.md#versions-and-releasing`.
 - **sharanaya-ui**: until its release-pr workflow lands, this skill opens the PR itself (step 2.3) and writes
   `dev-refs` by hand in the skeleton's format. Its `package.json` version is still committed there; don't touch it.
